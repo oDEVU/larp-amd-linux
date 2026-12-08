@@ -4,7 +4,8 @@ if (( EUID == 0 )); then
   echo "run setup.sh as your normal user, not with sudo: the build uses systemd-run --user and must not leave root-owned files in the checkout"
   exit 1
 fi
-source "$(dirname "$(readlink -f "$0")")/env.sh"
+# Setup always prepares the Wine prefix; Proton has its own explicit step.
+LARP_USE_PROTON=0 source "$(dirname "$(readlink -f "$0")")/env.sh"
 deps=$root/deps
 sys=$WINEPREFIX/drive_c/windows/system32
 
@@ -12,7 +13,7 @@ MESA=(https://gitlab.freedesktop.org/mesa/mesa.git mesa-26.3.1)
 VKD3D=(https://github.com/HansKristian-Work/vkd3d-proton 71cae091b06571e51446cf2a937f0b04c237c04d)
 WINE=(https://gitlab.winehq.org/wine/wine.git)
 XWIN=(https://github.com/Jake-Shadle/xwin/releases/download/0.10.0/xwin-0.10.0-x86_64-unknown-linux-musl.tar.gz d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88)
-DXC=(https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1)
+DXC_ARCHIVE=(https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1)
 DXVK=(https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-3.1.1.tar.gz 40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608)
 D3DCOMPILER=(https://raw.githubusercontent.com/mozilla/fxc2/9aba9b11079303d5577e0e3eb455f4d00f3b5946/dll/d3dcompiler_47.dll 4432bbd1a390874f3f0a503d45cc48d346abc3a8c0213c289f4b615bf0ee84f3)
 FSR4=(https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace)
@@ -125,11 +126,20 @@ step_tools() {
 
 source "$root/tools/sdk.sh"
 
+install_dxc() (
+  fetch "${DXC_ARCHIVE[@]}" "$deps/dxc.zip"
+  local staging
+  staging=$(mktemp -d "$deps/dxc.XXXXXX")
+  trap 'rm -rf "$staging"' EXIT
+  # Unzip returns 1 for the archive's Windows path separators.
+  unzip -q -j "$deps/dxc.zip" 'bin?x64?dxc.exe' 'bin?x64?dxcompiler.dll' 'bin?x64?dxil.dll' -d "$staging" || [ "$?" -eq 1 ]
+  install -D -m 644 -t "$deps/dxc" "$staging/dxcompiler.dll" "$staging/dxil.dll" "$staging/dxc.exe"
+  rm "$deps/dxc.zip"
+)
+
 step_dlls() {
-  if [ ! -f "$deps/dxc/dxil.dll" ]; then
-    fetch "${DXC[@]}" "$deps/dxc.zip"
-    unzip -q -o -j "$deps/dxc.zip" 'bin?x64?dxcompiler.dll' 'bin?x64?dxil.dll' -d "$deps/dxc" 2>/dev/null || [ -f "$deps/dxc/dxil.dll" ]
-    rm "$deps/dxc.zip"
+  if [ ! -f "$deps/dxc/dxc.exe" ] || [ ! -f "$deps/dxc/dxcompiler.dll" ] || [ ! -f "$deps/dxc/dxil.dll" ]; then
+    install_dxc
   fi
   if [ ! -f "$deps/dxgi.dll" ]; then
     fetch "${DXVK[@]}" "$deps/dxvk.tar.gz"
@@ -171,10 +181,6 @@ install_vkd3d() {
 }
 
 step_wine() {
-  if [ -n "${PROTON_DIR:-}" ]; then
-    echo "using Proton (${PROTON_DIR}); skipping vanilla wineserver patch build"
-    return
-  fi
   local ver dir=$deps/wine patch=$root/patches/wine.patch b=$deps/wineserver
   ver=$("$WINE_BIN" --version)
   local ref="${ver%% *}"
@@ -206,6 +212,55 @@ step_wine() {
   logged wineserver make -C "$b" -j"$(nproc)" server/wineserver
   echo "$ver" > "$b/version"
 }
+
+step_proton() {
+  local dest=$deps/proton-cachyos name url checksum_url checksum staging
+  read -r name url checksum_url < <(
+    curl -fsSL 'https://api.github.com/repos/CachyOS/proton-cachyos/releases/latest' | python3 -c '
+import json, sys
+release = json.load(sys.stdin)
+assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", [])}
+archives = [n for n in assets if n.endswith("-x86_64.tar.xz") and "-v3-" not in n and "-llvm" not in n]
+name = sorted(archives)[-1]
+sum_name = name.removesuffix(".tar.xz") + ".sha512sum"
+print(name, assets[name], assets[sum_name])
+'
+  )
+  if [ -z "${name:-}" ]; then echo "Could not find Proton CachyOS release"; exit 1; fi
+  if [ -x "$dest/files/bin/wine" ] && [ "$(cat "$dest/.larp-release" 2>/dev/null)" = "$name" ]; then
+    echo "Proton CachyOS $name is already installed"
+    return
+  fi
+  echo "fetching $name"
+  checksum=$(curl -fsSL "$checksum_url" | awk '{print $1}')
+  fetch_sha512() {
+    local url=$1 path=$2 sum=$3
+    if [ -f "$path" ] && echo "$sum  $path" | sha512sum -c --status; then return; fi
+    curl -fL --retry 3 -sS -o "$path.part" "$url"
+    echo "$sum  $path.part" | sha512sum -c --status || { echo "bad SHA-512: $url"; exit 1; }
+    mv "$path.part" "$path"
+  }
+  mkdir -p "$deps"
+  fetch_sha512 "$url" "$deps/$name" "$checksum"
+  staging=$(mktemp -d "$deps/proton-cachyos.XXXXXX")
+  tar -xJf "$deps/$name" -C "$staging"
+  local extracted
+  extracted=$(find "$staging" -mindepth 1 -maxdepth 1 -type d | head -n1)
+  [ -n "$extracted" ] && [ -x "$extracted/files/bin/wine" ] || { echo "unexpected Proton archive layout"; rm -rf "$staging"; exit 1; }
+  rm -rf "$dest"
+  mv "$extracted" "$dest"
+  echo "$name" > "$dest/.larp-release"
+  rm -rf "$staging" "$deps/$name"
+  echo "Installed $name at $dest"
+}
+
+step_prefix_proton() (
+  step_proton
+  LARP_USE_PROTON=1 PROTON="$deps/proton-cachyos" source "$root/env.sh"
+  sys=$WINEPREFIX/drive_c/windows/system32
+  step_prefix
+  step_win11
+)
 
 step_prefix() {
   if [ ! -f "$WINEPREFIX/system.reg" ]; then
@@ -245,7 +300,7 @@ step_fsr4() {
     protons=("$PROTON")
   else
     mapfile -t protons < <(ls -d /usr/share/steam/compatibilitytools.d/*/ "$HOME"/.local/share/Steam/compatibilitytools.d/*/ 2>/dev/null | sort -Vr)
-    protons=("$PROTON_DIR" "${protons[@]}" "$HOME/.local/share/Steam/steamapps/common/Proton - Experimental" "$HOME"/.local/share/Steam/steamapps/common/Proton*)
+    protons=("$PROTON_DIR" "$deps/proton-cachyos" "${protons[@]}" "$HOME/.local/share/Steam/steamapps/common/Proton - Experimental" "$HOME"/.local/share/Steam/steamapps/common/Proton*)
   fi
   for proton in "${protons[@]}"; do
     dll=$proton/files/lib/wine/x86_64-windows/amdxc64.dll
@@ -277,11 +332,11 @@ step_fsr4() {
 
 mkdir -p "$deps"
 export PATH=$deps/venv/bin:$PATH
-if (( $# == 0 )); then set -- sdk dlls mesa vkd3d wine prefix fsr4 larp; fi
+if (( $# == 0 )); then set -- sdk dlls mesa vkd3d wine proton prefix fsr4 prefix_proton larp; fi
 step_tools "$@"
 for step in "$@"; do
   case "$step" in
-    sdk|dlls|mesa|vkd3d|wine|prefix|larp|victory|fsr4|win11) "step_$step";;
-    *) echo "usage: setup.sh [sdk|dlls|mesa|vkd3d|wine|prefix|larp|fsr4|win11]..."; exit 1;;
+    sdk|dlls|mesa|vkd3d|wine|proton|prefix|prefix_proton|larp|victory|fsr4|win11) "step_$step";;
+    *) echo "usage: setup.sh [sdk|dlls|mesa|vkd3d|wine|proton|prefix|prefix_proton|larp|fsr4|win11]..."; exit 1;;
   esac
 done
