@@ -1,5 +1,15 @@
 # Performance log
 
+### 2026-12-10 — production-main comparison and allocation reuse
+
+- **Changes:** adapted upstream `ac496ca8` to reuse bounded overlap-key scratch in `ObjectsTable`, and `92949ff6` to avoid a temporary copyback source-deduplication vector. The scratch vector drops capacity above 4,096 entries so unusually large overlaps do not cause lasting memory retention.
+- **Build/tests:** `JOBS=4 bash ./build.sh` passed. The GPU library suite passed twice after the changes: 62 passed, 0 failed, 6 ignored. The only build warning in the touched GPU code is the existing FSR descriptor assignment warning.
+- **Matched comparison:** three RT Downtown captures each on production `main` (`1e30ed5c`) and `dev`, 2560×1440 output, FSR quality at 0.667 (1712×960 render), application frame generation off, LSFG-vk disabled, 150 measured seconds after 30 seconds route warm-up. All six report `route_status=ran`.
+- **Production `main`:** 31.1 / 23.4, 31.4 / 23.0, and 31.3 / 23.3 FPS average / 1% low; median **31.3 / 23.3**.
+- **`dev`:** 31.6 / 23.0, 31.3 / 23.4, and 31.1 / 23.1 FPS average / 1% low; median **31.3 / 23.1**. No FPS improvement is established; the two allocation changes preserve behavior and remove temporary allocations, but the measured difference is within route variation. Target of 30 FPS 1% low remains unmet.
+- **Artifacts:** main `local/benchmark/20261210-{151935,152348,152801}-rt/`; dev `local/benchmark/20261210-{153716,154328,154739}-rt/`; corresponding logs under `local/run/`. The old main report template labels 1440p output as 4K; live logs confirm 2560×1440. Main's third run and all dev runs completed without the earlier post-capture PulseAudio assertion.
+- **Next candidate:** upstream fed-heap write coalescing `60cf468e` remains deferred until the local Linux feed can get targeted overlap-order, card-owned-gap, retry/OOM, and submit-race coverage. It would be premature to claim it safe from source similarity alone.
+
 ### 2026-12-10 — upstream correctness and bounds refresh (no FPS claim)
 
 - **Source history:** fetched LARP-AMD-Linux production `main` (`1e30ed5c`), original LARP `main` (`c9aa30a6`), LARP-AMD `main` (`6b5c936a`), and ReVictory-RDNA3 `main` (`d05a2a25`). See `UPSTREAM_SYNC.md` for the screened history counts, candidate inventory, and integration decisions.
