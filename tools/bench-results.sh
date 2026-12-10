@@ -16,8 +16,9 @@ else
   if (( code != 0 )); then crashes="yes, the game crashed or was killed (exit code $code); see local/run/last.log"
   else crashes="none seen (the game was closed before the time was up)"; fi
 fi
+resolution=${LARP_RESOLUTION:-3840x2160}
 if [ -f "$dir/screenshot.png" ]; then shot="$dir/screenshot.png (${s[width]:-?}x${s[height]:-?})"
-else shot="none saved: take one in the world at 4K with the panel showing"; fi
+else shot="none saved: take one in the world at $resolution with the panel showing"; fi
 gpu=$(lspci 2>/dev/null | sed -nE 's/.*(VGA compatible controller|3D controller): //p' | paste -sd ';')
 cpu=$(sed -nE 's/^model name\s*: //p' /proc/cpuinfo | head -1)
 ram=$(awk '/MemTotal/{printf "%.0f GB", $2/1048576}' /proc/meminfo)
@@ -26,7 +27,6 @@ exe_path=${EXE:-$root/target/x86_64-pc-windows-msvc/release/larp.exe}
 exe_name=${exe_path##*/}
 build_root=$root
 build="VIctory-xmem with integrated LARP-AMD"
-resolution=${LARP_RESOLUTION:-3840x2160}
 scale=${LARP_UPSCALER_SCALE:-0.667}
 upscaler="LARP FSR ${LARP_FSR_VERSION:-4}, quality (${scale})"
 render_size=$(awk -v res="$resolution" -v s="$scale" 'BEGIN { split(res, a, "x"); printf "%dx%d", int(a[1]*s/16+0.5)*16, int(a[2]*s/16+0.5)*16 }')
@@ -109,7 +109,7 @@ you: Doesn't start / Exe runs / First frame / Main menu / In the world / Playabl
 Time played:  $played
 Crashes:      $crashes
 
-== Frame rate (at a 4K output) ==
+== Frame rate (at a $resolution output) ==
 Average:      $(get average)
 Lowest:       $(get lowest)    (slowest whole second)
 Highest:      $(get highest)    (quickest whole second)
@@ -131,7 +131,7 @@ you: compare each part of the picture with the Series X.
 Screenshot:   $shot
               you: post it in #evidence on PortWatch's Fluxer; the bot reacts to a 4K image. Right-click your
               message -> Copy message link, and paste that into "Screenshot link".
-              The game draws its own 3840x2160 output, so no gamescope was used, whatever the screen's size.
+              The game draws its own $resolution output, so no gamescope was used, whatever the screen's size.
 Notes:        $([ "$rt" = rt ] && echo "RT on" || echo "RT off") benchmark run of $notes_build ${version}: average $(get average) fps, 1% low $(get low_1pct) fps over $(get seconds) s. $render; frame generation: $frame_generation.
 TXT
 echo "Benchmark results: $dir/bench_results.txt"

@@ -21,7 +21,7 @@ use crate::gfx10::{self, Fields, Flow, Instruction, Operand};
 /// One register dword. Scalar codes as in [`Operand::Scalar`]: 0-105 SGPRs,
 /// 106/107 VCC, 108-123 trap temporaries, 124 M0, 126/127 EXEC. Codes from
 /// [`PARKED`] up are scalars the compiler parked in VGPR lanes (`unspill`):
-/// no machine instruction names them.
+/// they name no machine register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reg {
     S(u8),
@@ -1708,8 +1708,10 @@ fn effects(
     };
     let mask = |code: u8| (0..lanes).map(move |i| Reg::S(code + i));
     let (mut r, mut w) = (Vec::new(), Vec::new());
+    // The IR writes parked codes only into the scalar ALU moves made by unspill.
+    let allow_parked = matches!(fields, Fields::Sop { .. });
     let regs = |op: &Operand, out: &mut Vec<Reg>| {
-        add_regs(op, lanes, out).map_err(|_| ShaderError::Isa {
+        add_regs(op, lanes, allow_parked, out).map_err(|_| ShaderError::Isa {
             offset: inst.offset,
             reason: "register range out of bounds",
         })
@@ -2029,15 +2031,20 @@ fn atomic_result(data: &Operand, name: &str) -> Operand {
 }
 
 /// Appends the register dwords an operand names; reading `vccz`, `execz`,
-/// `scc` or `lds_direct` reads the register behind it.
-fn add_regs(op: &Operand, lanes: u8, out: &mut Vec<Reg>) -> Result<(), ()> {
+/// `scc` or `lds_direct` reads the register behind it. Parked scalar codes
+/// are accepted only in the scalar ALU moves that `unspill` creates.
+fn add_regs(op: &Operand, lanes: u8, allow_parked: bool, out: &mut Vec<Reg>) -> Result<(), ()> {
     match *op {
         Operand::Scalar { code, .. } if code == gfx10::NULL => {}
         Operand::Scalar { code, dwords } => {
             let end = u16::from(code) + u16::from(dwords);
-            // A machine operand ends within the machine's codes, a parked
-            // scalar (`unspill`) within those past them.
-            let limit = if code < PARKED { 128 } else { 256 };
+            // A machine operand ends within the machine's codes. Only scalar
+            // ALU moves may name the parked codes beyond them.
+            let limit = match code {
+                ..PARKED => 128,
+                _ if allow_parked => 256,
+                _ => return Err(()),
+            };
             if end > limit {
                 return Err(());
             }
@@ -2056,4 +2063,58 @@ fn add_regs(op: &Operand, lanes: u8, out: &mut Vec<Reg>) -> Result<(), ()> {
         Operand::Const(_) | Operand::Literal(_) | Operand::Attr { .. } => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod scalar_bounds_tests {
+    use super::{Reg, add_regs};
+    use crate::gfx10::Operand;
+
+    #[test]
+    fn machine_scalar_codes_stop_at_127_but_unspill_can_use_parked_codes() {
+        let mut regs = Vec::new();
+        assert!(add_regs(
+            &Operand::Scalar { code: 127, dwords: 1 },
+            1,
+            false,
+            &mut regs
+        )
+        .is_ok());
+        assert_eq!(regs, [Reg::S(127)]);
+
+        regs.clear();
+        assert!(add_regs(
+            &Operand::Scalar { code: 128, dwords: 1 },
+            1,
+            false,
+            &mut regs
+        )
+        .is_err());
+        assert!(regs.is_empty());
+
+        assert!(add_regs(
+            &Operand::Scalar { code: 128, dwords: 1 },
+            1,
+            true,
+            &mut regs
+        )
+        .is_ok());
+        assert_eq!(regs, [Reg::S(128)]);
+        regs.clear();
+        assert!(add_regs(
+            &Operand::Scalar { code: 255, dwords: 1 },
+            1,
+            true,
+            &mut regs
+        )
+        .is_ok());
+        assert_eq!(regs, [Reg::S(255)]);
+        assert!(add_regs(
+            &Operand::Scalar { code: 255, dwords: 2 },
+            1,
+            true,
+            &mut regs
+        )
+        .is_err());
+    }
 }

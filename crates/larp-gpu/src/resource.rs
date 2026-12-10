@@ -1173,6 +1173,84 @@ struct Layouts {
     each: Vec<u32>,
 }
 
+impl Layouts {
+    fn stated(&mut self, shape: [u32; 3], sub: [u32; 6], layout: u32) {
+        if sub[1] == 0 && sub[0] == u32::MAX {
+            self.all = layout;
+            self.each.clear();
+            return;
+        }
+
+        let [mips, slices, planes] = shape;
+        let Some(total) = (mips as usize)
+            .checked_mul(slices as usize)
+            .and_then(|n| n.checked_mul(planes as usize))
+        else {
+            return;
+        };
+        if total == 0 {
+            return;
+        }
+
+        if sub[1] == 0 {
+            let index = sub[0] as usize;
+            if index >= total {
+                return;
+            }
+            if self.each.is_empty() {
+                if self.all == layout {
+                    return;
+                }
+                self.each = vec![self.all; total];
+            }
+            self.each[index] = layout;
+        } else {
+            // Enhanced-barrier counts can be u32::MAX (all remaining).
+            let p_end = sub[4].saturating_add(sub[5]).min(planes);
+            let s_end = sub[2].saturating_add(sub[3]).min(slices);
+            let m_end = sub[0].saturating_add(sub[1]).min(mips);
+            if sub[4] >= p_end || sub[2] >= s_end || sub[0] >= m_end {
+                return;
+            }
+            if sub[4] == 0
+                && p_end == planes
+                && sub[2] == 0
+                && s_end == slices
+                && sub[0] == 0
+                && m_end == mips
+            {
+                self.all = layout;
+                self.each.clear();
+                return;
+            }
+            if self.each.is_empty() {
+                if self.all == layout {
+                    return;
+                }
+                self.each = vec![self.all; total];
+            }
+
+            let mips_len = mips as usize;
+            let plane_stride = mips_len * slices as usize;
+            for plane in sub[4]..p_end {
+                for slice in sub[2]..s_end {
+                    let row = slice as usize * mips_len + plane as usize * plane_stride;
+                    for mip in sub[0]..m_end {
+                        if let Some(state) = self.each.get_mut(row + mip as usize) {
+                            *state = layout;
+                        }
+                    }
+                }
+            }
+        }
+
+        if self.each.iter().all(|&state| state == layout) {
+            self.all = layout;
+            self.each.clear();
+        }
+    }
+}
+
 /// What a title texture has on the host: its host copy and, for a depth
 /// texture shaders also write, the colour twin.
 pub(crate) type Made = (std::sync::Arc<HostTexture>, Option<std::sync::Arc<Twin>>);
@@ -1930,36 +2008,7 @@ impl HostTexture {
     /// A barrier of the title's in a list now submitted leaves the
     /// subresources `sub` (a barrier's range) in host layout `layout`.
     pub(crate) fn stated(&self, sub: [u32; 6], layout: u32) {
-        let [mips, slices, planes] = self.shape;
-        let mut layouts = self.layouts.lock().unwrap_or_else(|e| e.into_inner());
-        if sub[1] == 0 && sub[0] == u32::MAX {
-            layouts.all = layout;
-            layouts.each.clear();
-            return;
-        }
-        if layouts.each.is_empty() {
-            if layouts.all == layout {
-                return;
-            }
-            layouts.each = vec![layouts.all; (mips * slices * planes) as usize];
-        }
-        if sub[1] == 0 {
-            if let Some(l) = layouts.each.get_mut(sub[0] as usize) {
-                *l = layout;
-            }
-        } else {
-            for plane in sub[4]..(sub[4] + sub[5]).min(planes) {
-                for slice in sub[2]..(sub[2] + sub[3]).min(slices) {
-                    for mip in sub[0]..(sub[0] + sub[1]).min(mips) {
-                        layouts.each[(mip + slice * mips + plane * mips * slices) as usize] = layout;
-                    }
-                }
-            }
-        }
-        if layouts.each.iter().all(|&l| l == layout) {
-            layouts.all = layout;
-            layouts.each.clear();
-        }
+        self.layouts.lock().unwrap_or_else(|e| e.into_inner()).stated(self.shape, sub, layout);
     }
 
     /// Its mips, array slices and planes.
@@ -3388,3 +3437,69 @@ static RESOURCE_FUNCTIONS: Table<32> = {
     f[14] = heap_properties as *const (); // 0x70
     Table(f)
 };
+
+#[cfg(test)]
+mod layout_tests {
+    use super::Layouts;
+
+    #[test]
+    fn stated_saturates_subresource_range_ends() {
+        let shape = [4, 3, 2];
+        let mut layouts = Layouts { all: 10, each: Vec::new() };
+
+        layouts.stated(shape, [1, u32::MAX, 0, 1, 0, 1], 20);
+        assert_eq!(layouts.each.len(), 24);
+        assert_eq!(&layouts.each[..4], &[10, 20, 20, 20]);
+        assert!(layouts.each[4..].iter().all(|&state| state == 10));
+
+        layouts.stated(shape, [0, 1, 1, u32::MAX, 0, 1], 30);
+        assert_eq!(layouts.each[4], 30);
+        assert_eq!(layouts.each[8], 30);
+        assert_eq!(layouts.each[12], 10);
+
+        layouts.stated(shape, [0, 1, 0, 1, 1, u32::MAX], 40);
+        assert_eq!(layouts.each[12], 40);
+        assert_eq!(layouts.each[16], 10);
+    }
+
+    #[test]
+    fn stated_handles_whole_and_full_ranges() {
+        let shape = [3, 2, 2];
+        let mut layouts = Layouts { all: 1, each: Vec::new() };
+
+        layouts.stated(shape, [0, 3, 0, 2, 0, 2], 7);
+        assert_eq!(layouts.all, 7);
+        assert!(layouts.each.is_empty());
+
+        layouts.stated(shape, [2, 0, 0, 0, 0, 0], 8);
+        assert_eq!(layouts.each.len(), 12);
+        layouts.stated(shape, [0, u32::MAX, 0, u32::MAX, 0, u32::MAX], 5);
+        assert_eq!(layouts.all, 5);
+        assert!(layouts.each.is_empty());
+
+        layouts.stated(shape, [1, 0, 0, 0, 0, 0], 6);
+        layouts.stated(shape, crate::barriers::WHOLE, 9);
+        assert_eq!(layouts.all, 9);
+        assert!(layouts.each.is_empty());
+    }
+
+    #[test]
+    fn stated_ignores_invalid_subresources_and_shapes() {
+        let mut layouts = Layouts { all: 1, each: Vec::new() };
+        for sub in [
+            [99, 0, 0, 0, 0, 0],
+            [4, 1, 0, 1, 0, 1],
+            [0, 1, 2, 1, 0, 1],
+            [0, 1, 0, 1, 1, 1],
+        ] {
+            layouts.stated([4, 2, 1], sub, 2);
+        }
+        assert_eq!(layouts.all, 1);
+        assert!(layouts.each.is_empty());
+
+        layouts.stated([0, 1, 1], [0, 1, 0, 1, 0, 1], 4);
+        layouts.stated([u32::MAX, u32::MAX, u32::MAX], [0, 1, 0, 1, 0, 1], 4);
+        assert_eq!(layouts.all, 1);
+        assert!(layouts.each.is_empty());
+    }
+}

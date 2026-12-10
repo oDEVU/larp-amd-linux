@@ -18,6 +18,13 @@ copyrights. This project is distributed under GPL-3.0-or-later; see
 `LICENSE`. Third-party notices for specific components are in
 `THIRD-PARTY.md` and in the component directories.
 
+For the 2026-12-10 source review, the fetched refs were original LARP `main`
+`c9aa30a6`, LARP-AMD `main` `6b5c936a` (amd-4.6.1 merge), ReVictory-RDNA3
+`main` `d05a2a25`, and this project's production `main` `1e30ed5c`. The
+selected upstream fixes ported from that review, plus reviewed/deferred
+candidates and the limits of the history audit, are recorded in
+[`UPSTREAM_SYNC.md`](UPSTREAM_SYNC.md).
+
 The `shaders/replace` directory contains source HLSL rewrites and binding
 metadata. Compiled DXIL, game files, game saves, SDK binaries, and driver DLLs
 are not included.

@@ -171,6 +171,7 @@ mentioned in its header. Diagnostics settings are listed under
 | `VICTORY_MOUSE_INVERT_Y=1` | Inverts mouse Y |
 | `VICTORY_HAPTICS_LOG=1` | Logs haptic levels |
 | `VICTORY_BENCH_MINUTES` | Benchmark length: 1 to 240, default 5 |
+| `VICTORY_BENCH_OUTPUT` | Benchmark output size only: 1280x720, 1664x936, 1920x1080, 2560x1440, or 3840x2160; defaults to 3840x2160. Use `2560x1440` to reduce GPU load while keeping the route and RT/FG settings fixed |
 | `VICTORY_METER_OCCLUDED=1` | The frame meter also counts frames the swap chain did not show because the window is covered, for timing runs behind other windows. Off by default |
 | `VICTORY_BENCH_ROUTE` | `downtown`, or the experimental `drive`: a route for benchmark runs; see [Benchmark routes](../README.md#benchmark-routes). Off without it |
 | `LARP_DSTORAGE_WORKERS` | Overrides the DirectStorage read/decompression worker count (1–64). Without an override, the pool is capped according to installed RAM to reduce contention with shader compilation and staging |

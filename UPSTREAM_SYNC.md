@@ -141,3 +141,77 @@ completed, so there is no measured candidate gain or stability result. The
 three-run-per-branch comparison remains incomplete. The route no longer blocks
 on terrain in the latest `dev` commit, but this fix has not been runtime-tested.
 The candidate remains on `dev` and is not merged into `main` for review.
+
+## 2026-12-10 upstream refresh on `dev`
+
+### Branch state and reviewed history
+
+- Project production `main` (`oDEVU/larp-amd-linux`): `1e30ed5c24624cbc00c56ed09afb7c645024a0b9`. It was fetched from GitHub and fast-forwarded into `dev`; the fetched project `dev` remains at `61240fab2d0dbadd0e8727c90b9f777c58f4218f`.
+- Original LARP fetched `main`: `c9aa30a6`; common ancestor with this checkout: `65` local-only commits and `985` upstream-only commits by graph count.
+- LARP-AMD fetched `main`: `6b5c936a` (amd-4.6.1 merge; baseline release remains `52b27468`). ReVictory-RDNA3 fetched `main`: `d05a2a25`.
+- The history and path logs were screened for GPU resource/layout, descriptor/table fill, shader IR, streaming, RT, pipeline, audio, XAsync, input, and persistence changes. Full implementation diffs were examined for the three integrated changes below and the higher-risk candidates recorded here; the 985 upstream-only commits were not each individually diff-reviewed.
+
+### Integrated in this refresh
+
+| Original commit | Area | Port and expected effect | Local status / validation |
+|---|---|---|---|
+| `c9aa30a6` | GPU resource state | Clamp texture subresource range ends with saturating arithmetic, reject empty/out-of-range ranges and invalid shape products, and collapse complete ranges safely. This prevents overflow or invalid layout bookkeeping from generating incorrect barriers. | Adapted in `crates/larp-gpu/src/resource.rs`; 3 regression tests. GPU suite passed. |
+| `a5d03aaf` | AMD shader translator | Reject scalar destination codes 128–255 outside the translator's scalar ALU moves that represent compiler-parked values. This avoids accepting invalid register writes or indexing beyond the translator's parked-scalar map. | Adapted in `crates/larp-shader/src/ir.rs`; boundary test covers 127, 128, 255, and parked move allowance. Shader suite passed. |
+| `e9ff69c1` | Descriptor views / rendering correctness | Allow a 4 KiB overrun for non-raw buffer views, then clamp the resulting element count to the actual host backing copy. This preserves the title's ray-tile producer/consumer behavior when its typed view is undersized. | Adapted in `crates/larp-gpu/src/descriptor/host.rs`; bounds test covers the 7200-entry R32 list and confirms the backing-copy cap. GPU suite passed. |
+| `ac496ca8` | GPU buffer-object range churn | Reuse the `BTreeMap` overlap-key scratch vector during object replacement/removal, avoiding repeated key-vector allocations under the table lock. Scratch capacity is capped at 4,096 entries to avoid retaining an exceptional allocation. | Adapted in `crates/larp-gpu/src/bufobj.rs`; regression test checks reuse across removal and replacement. GPU suite passed. |
+| `92949ff6` | Copyback source deduplication | Walk the kept source list in place and skip prior occurrences of the same allocation, removing a temporary `Vec` from copyback submission. | Adapted in `crates/larp-gpu/src/copyback.rs`; pointer-identity test passed. GPU suite passed. |
+
+The upstream-described visual symptom for `e9ff69c1` is stale fog/cloud tiles during camera movement. This checkout has not been run with the game to confirm the visual result. None of these correctness fixes has a measured FPS claim.
+
+### Candidate inventory: reviewed, present, or deferred
+
+The ordered follow-up work, benchmark gates, and focused test requirements are in [`docs/UPSTREAM_PERF_PLAN.md`](docs/UPSTREAM_PERF_PLAN.md).
+
+| Original upstream candidate | Subsystem / expected benefit | Decision for this Linux port |
+|---|---|---|
+| `60cf468e` | Coalesce small fed-heap writes to reduce upload/copy submission overhead. | Still deferred. The upstream implementation adds a bounded scratch/coalescing scheduler and alters overlap ordering, staging, and CPU-readable gap handling. The local feed has extra Linux diagnostics and different submission ownership. A port needs tests for last-writer ordering, `cards_own` gaps, allocation failure/retry, and send/submit races before runtime benchmarking. |
+| `bf9ae05f` | Descriptor-table write bounds and Release/Acquire publication. | Deferred pending a line-by-line mapping to local `tablefill`; the upstream change adds persistent-table write generations and concurrency semantics, so a mechanical transplant is unsafe. |
+| `fcf0591e` | Synchronize streaming window snapshots against torn reads. | Deferred pending proof that the local `streamed` window ownership and locking contract match; this touches concurrent memory shared with title code. |
+| `a57e5019` | Retain APU heap blocks and bound audio step/notification writes. | Deferred for a local audio-graph/APU mapping and targeted lifetime tests. The audio implementation differs from upstream and the commit changes ownership. |
+| `d4592b39`, `e40a9ebf`, `45a1509f` | XAsync, descriptor backing-resource, and DirectStorage file lifetime fixes. | Candidate fixes are high value, but each changes object ownership and completion ordering. Existing local XAsync/DirectStorage lifetime fixes and tests cover related cases; these commits require focused comparison against those implementations before adding another ownership layer. |
+| `06f513b8`, `86ae4598`, `7d8c67e1` | RT queue ordering, update compatibility, and barriers. | Deferred for explicit local queue/resource transition analysis plus AMD runtime validation; incorrect fences can corrupt GPU results. |
+| `8f49177b` | Sample commit headroom on guarded pipeline completions. | Already represented by the local commit-headroom cleanup and pipeline brake described above; no duplicate port. |
+| AMD `6b5c936a` merge | FSR frame-generation flicker, tile mapping race, ultrawide, XeSS frame generation, save behavior, input, and Linux fixes. | No wholesale merge. FSR scheduling and frame generation are locally adapted; XeSS and other Windows launcher/runtime pieces are not part of this Linux runtime. Save/input fixes remain candidates for per-subsystem diff review. |
+| ReVictory `d05a2a25` | RDNA performance and pipeline work. | README benchmark claim is not itself a patch. Its source history must be mapped commit-by-commit against the already-integrated ReVictory code; no new ReVictory runtime change was inferred from the README. |
+
+The project production `main` branch is the base of this `dev` work. `dev` is ahead of the fetched `larp-linux/dev` tracking ref by the production fast-forward and local synchronization commits. No remote was pushed. The pre-existing `run.sh` DLSS/Streamline path edit was preserved and committed with the benchmark selector changes.
+
+### Validation for this refresh
+
+- `PKG=larp-gpu JOBS=4 ./build.sh test --lib` in the documented Nix shell: 60 passed, 0 failed, 6 ignored. The tests enumerated Radeon RX 7800 XT and Radeon integrated graphics on RADV 26.3.1.
+- `PKG=larp-shader JOBS=4 ./build.sh test --lib`: 3 passed, 0 failed.
+- `PKG=larp-hle JOBS=4 ./build.sh test --lib`: 85 passed, 0 failed, 3 ignored.
+- `JOBS=4 ./build.sh`: passed. Existing warnings remain for loader dead code, an FSR version descriptor assignment, PlayStation input imports/functions, and a couple of app fields/functions.
+- `git diff --check`: passed.
+- Three game benchmark runs were completed after the source refresh; they establish a 1440p runtime snapshot, not a before/after improvement from the source fixes. No save/load or visual comparison was performed.
+- Benchmark setup: RT on, Downtown route, 2560x1440 output, LARP FSR quality at 0.667 (1712x960 render), application frame generation off, and the CLI set `LSFGVK_PROFILE=` and `LSFG_PROCESS=`. Benchmark mode clears both selectors and sets the LSFG disable flags. Hardware/software: Ryzen 5 7600, RX 7800 XT, RADV 26.3.1, system Wine 11.23, NixOS 26.05, kernel 7.3.5-cachyos. The first 30 s of the route were excluded; each report contains 150 measured seconds.
+
+| Run | Average FPS | 1% low | Frames | Route status |
+|---|---:|---:|---:|---|
+| `20261210-143645-rt` | 30.7 | 21.7 | 4607 | ran |
+| `20261210-144219-rt` | 31.7 | 22.4 | 4750 | ran |
+| `20261210-144629-rt` | 31.2 | 22.7 | 4675 | ran |
+
+Median: **31.2 average FPS**, **22.4 FPS 1% low**. These differ from the historical 4K `drive` route in output resolution and route, so the two sets are not directly comparable and the new figures do not demonstrate a gain from this refresh. The `drive` attempt `20261210-143231-rt` was interrupted before a route/capture; the 4K Downtown attempt `20261210-143330-rt` was also stopped before capture when the requested 1440p output was clarified. They have no valid stats and are excluded. The first completed capture logged a PulseAudio `mainloop_io_free` assertion after the benchmark reported `done, closing`; the other two completed without that message. The samples are retained with this shutdown issue noted, not treated as an FPS improvement.
+
+### Production `main` comparison and deferred CPU allocation candidates
+
+Three matched 3-minute RT Downtown runs were taken on production `main` (`1e30ed5c`) and on `dev` after adapting `ac496ca8` and `92949ff6`. All six used 2560×1440 output, FSR quality at 0.667 (1712×960 render), application frame generation off, and disabled LSFG-vk selectors; all reports say `route_status=ran` and record 150 measured seconds after 30 seconds of route warm-up. The `run.conf` `LSFGVK_PROFILE="victory"` value was overridden by the benchmark launcher; logs show `frame_generation=off` and reports list no frame generation. Main's old report template incorrectly says 4K in its heading, but its runtime log and settings confirm 2560×1440.
+
+| Tree / run | Average FPS | 1% low | Frames |
+|---|---:|---:|---:|
+| `main` `20261210-151935-rt` | 31.1 | 23.4 | 4660 |
+| `main` `20261210-152348-rt` | 31.4 | 23.0 | 4710 |
+| `main` `20261210-152801-rt` | 31.3 | 23.3 | 4691 |
+| `dev` `20261210-153716-rt` | 31.6 | 23.0 | 4740 |
+| `dev` `20261210-154328-rt` | 31.3 | 23.4 | 4694 |
+| `dev` `20261210-154739-rt` | 31.1 | 23.1 | 4673 |
+
+Median is **31.3 / 23.3 FPS** on `main` and **31.3 / 23.1 FPS** on `dev` (average / 1% low). The allocation reductions do not establish an FPS improvement; the difference is within route and scene variation. They preserve the behavior and reduce transient allocation churn. The target of 30 FPS 1% low remains unmet. No PresentMon frame-time capture or per-run CPU/GPU utilization trace was available. Detailed stats and logs are in ignored `local/benchmark/20261210-{151935,152348,152801,153716,154328,154739}-rt/` and `local/run/play-20261210-{151935,152348,152801,153716,154328,154739}.log`.
+
+The production `main` comparison took a clean 7m16s Nix build because its shader replacement target was isolated. The first `dev` launch took roughly three minutes to rebuild and warm its pipeline cache; subsequent launches reused it. Benchmark sampling started only after the logs reported `timed capture started`.
