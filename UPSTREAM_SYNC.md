@@ -140,7 +140,7 @@ These are only partial baseline data; no CPU-candidate benchmarks were
 completed, so there is no measured candidate gain or stability result. The
 three-run-per-branch comparison remains incomplete. The route no longer blocks
 on terrain in the latest `dev` commit, but this fix has not been runtime-tested.
-The candidate remains on `dev` and is not merged into `main` for review.
+At the time of this 2026-12-07 entry the candidate remained on `dev`; the later 2026-12-10 promotion and benchmark comparison are recorded below.
 
 ## 2026-12-10 upstream refresh on `dev`
 
@@ -179,7 +179,7 @@ The ordered follow-up work, benchmark gates, and focused test requirements are i
 | AMD `6b5c936a` merge | FSR frame-generation flicker, tile mapping race, ultrawide, XeSS frame generation, save behavior, input, and Linux fixes. | No wholesale merge. FSR scheduling and frame generation are locally adapted; XeSS and other Windows launcher/runtime pieces are not part of this Linux runtime. Save/input fixes remain candidates for per-subsystem diff review. |
 | ReVictory `d05a2a25` | RDNA performance and pipeline work. | README benchmark claim is not itself a patch. Its source history must be mapped commit-by-commit against the already-integrated ReVictory code; no new ReVictory runtime change was inferred from the README. |
 
-The project production `main` branch is the base of this `dev` work. `dev` is ahead of the fetched `larp-linux/dev` tracking ref by the production fast-forward and local synchronization commits. No remote was pushed. The pre-existing `run.sh` DLSS/Streamline path edit was preserved and committed with the benchmark selector changes.
+The target repository's production branch is `larp-linux/main`; its local working alias is `larp-amd-linux-published` because local `main` tracks the unrelated original LARP upstream. On 2026-12-10, `dev` was merged into the production branch as `dd19b4b2`. The pre-existing `run.sh` DLSS/Streamline path edit was preserved and committed with the benchmark selector changes. The user authorized pushing the target repository's `dev` and `main` refs; unrelated upstream remotes are not targets.
 
 ### Validation for this refresh
 

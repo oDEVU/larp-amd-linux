@@ -2,6 +2,7 @@
 
 ### 2026-12-10 — production-main comparison and allocation reuse
 
+- **Promotion:** the reviewed `dev` changes were merged into the target repository's production `main` as `dd19b4b2` on local branch `larp-amd-linux-published` (the workspace's local `main` tracks original upstream LARP). Push of the target repository's `main` and `dev` refs is authorized.
 - **Changes:** adapted upstream `ac496ca8` to reuse bounded overlap-key scratch in `ObjectsTable`, and `92949ff6` to avoid a temporary copyback source-deduplication vector. The scratch vector drops capacity above 4,096 entries so unusually large overlaps do not cause lasting memory retention.
 - **Build/tests:** `JOBS=4 bash ./build.sh` passed. The GPU library suite passed twice after the changes: 62 passed, 0 failed, 6 ignored. The only build warning in the touched GPU code is the existing FSR descriptor assignment warning.
 - **Matched comparison:** three RT Downtown captures each on production `main` (`1e30ed5c`) and `dev`, 2560×1440 output, FSR quality at 0.667 (1712×960 render), application frame generation off, LSFG-vk disabled, 150 measured seconds after 30 seconds route warm-up. All six report `route_status=ran`.
