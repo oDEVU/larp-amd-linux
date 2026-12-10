@@ -1,5 +1,15 @@
 # Performance log
 
+### 2026-12-10 — upstream correctness and bounds refresh (no FPS claim)
+
+- **Source history:** fetched LARP-AMD-Linux production `main` (`1e30ed5c`), original LARP `main` (`c9aa30a6`), LARP-AMD `main` (`6b5c936a`), and ReVictory-RDNA3 `main` (`d05a2a25`). See `UPSTREAM_SYNC.md` for the screened history counts, candidate inventory, and integration decisions.
+- **Changes:** ported texture subresource range saturation (`c9aa30a6`), invalid AMD VALU scalar destination rejection (`a5d03aaf`), and bounded typed-view slack for the fog ray-tile list (`e9ff69c1`). These address GPU state, shader input validation, and visual correctness; they are not performance claims.
+- **Build/tests:** full `./build.sh` passed. GPU tests: 60 passed, 6 ignored; shader: 3 passed; HLE: 85 passed, 3 ignored. `git diff --check` passed. The build reported existing dead-code/unused-assignment warnings described in `UPSTREAM_SYNC.md`.
+- **Benchmark:** three valid 3-minute RT Downtown captures at 2560×1440 output, FSR quality (1712×960 render), application frame generation off, LSFG-vk profile disabled, and 150 measured seconds after 30 seconds of route warm-up. On Ryzen 5 7600 / RX 7800 XT / RADV 26.3.1 / system Wine 11.23: `20261210-143645-rt` 30.7 average / 21.7 1% low; `20261210-144219-rt` 31.7 / 22.4; `20261210-144629-rt` 31.2 / 22.7. Median: **31.2 average FPS, 22.4 FPS 1% low**. The historical comparison is 4K and uses the variable `drive` route, so these captures are not a direct before/after comparison and establish no gain from this refresh.
+- **Invalid attempts:** `20261210-143231-rt` (drive) and `20261210-143330-rt` (4K Downtown) were interrupted before a valid route capture; neither has stats and neither is included.
+- **Shutdown note:** the first valid capture wrote complete stats and reported `benchmark: done, closing`, followed by a PulseAudio `mainloop_io_free` assertion. The next two completed without that assertion. The stored benchmark numbers are reported with this post-capture issue disclosed.
+- **Runtime validation:** benchmark route and output were validated. The modified fog view, visual correctness, save/load, and longer gameplay were not compared or verified.
+
 ### 2026-12-08 — return directly for a single placed table (reverted)
 
 - **Evidence/change tried:** diagnostics attributed roughly 94–130 ms per frame across recording threads to 11,700–18,800 descriptor-table-list binds. For the simple case with one already-placed table and no stage-owned list words, bypass the remaining placement and copying bookkeeping. The normal path remained enabled in diagnostics builds and for all other cases.

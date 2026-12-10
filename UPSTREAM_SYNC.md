@@ -141,3 +141,56 @@ completed, so there is no measured candidate gain or stability result. The
 three-run-per-branch comparison remains incomplete. The route no longer blocks
 on terrain in the latest `dev` commit, but this fix has not been runtime-tested.
 The candidate remains on `dev` and is not merged into `main` for review.
+
+## 2026-12-10 upstream refresh on `dev`
+
+### Branch state and reviewed history
+
+- Project production `main` (`oDEVU/larp-amd-linux`): `1e30ed5c24624cbc00c56ed09afb7c645024a0b9`. It was fetched from GitHub and fast-forwarded into `dev`; the fetched project `dev` remains at `61240fab2d0dbadd0e8727c90b9f777c58f4218f`.
+- Original LARP fetched `main`: `c9aa30a6`; common ancestor with this checkout: `65` local-only commits and `985` upstream-only commits by graph count.
+- LARP-AMD fetched `main`: `6b5c936a` (amd-4.6.1 merge; baseline release remains `52b27468`). ReVictory-RDNA3 fetched `main`: `d05a2a25`.
+- The history and path logs were screened for GPU resource/layout, descriptor/table fill, shader IR, streaming, RT, pipeline, audio, XAsync, input, and persistence changes. Full implementation diffs were examined for the three integrated changes below and the higher-risk candidates recorded here; the 985 upstream-only commits were not each individually diff-reviewed.
+
+### Integrated in this refresh
+
+| Original commit | Area | Port and expected effect | Local status / validation |
+|---|---|---|---|
+| `c9aa30a6` | GPU resource state | Clamp texture subresource range ends with saturating arithmetic, reject empty/out-of-range ranges and invalid shape products, and collapse complete ranges safely. This prevents overflow or invalid layout bookkeeping from generating incorrect barriers. | Adapted in `crates/larp-gpu/src/resource.rs`; 3 regression tests. GPU suite passed. |
+| `a5d03aaf` | AMD shader translator | Reject scalar destination codes 128–255 outside the translator's scalar ALU moves that represent compiler-parked values. This avoids accepting invalid register writes or indexing beyond the translator's parked-scalar map. | Adapted in `crates/larp-shader/src/ir.rs`; boundary test covers 127, 128, 255, and parked move allowance. Shader suite passed. |
+| `e9ff69c1` | Descriptor views / rendering correctness | Allow a 4 KiB overrun for non-raw buffer views, then clamp the resulting element count to the actual host backing copy. This preserves the title's ray-tile producer/consumer behavior when its typed view is undersized. | Adapted in `crates/larp-gpu/src/descriptor/host.rs`; bounds test covers the 7200-entry R32 list and confirms the backing-copy cap. GPU suite passed. |
+
+The upstream-described visual symptom for `e9ff69c1` is stale fog/cloud tiles during camera movement. This checkout has not been run with the game to confirm the visual result. None of these correctness fixes has a measured FPS claim.
+
+### Candidate inventory: reviewed, present, or deferred
+
+| Original upstream candidate | Subsystem / expected benefit | Decision for this Linux port |
+|---|---|---|
+| `60cf468e` | Coalesce small fed-heap writes to reduce upload/copy submission overhead. | Deferred. The upstream implementation adds a large bounded scratch/coalescing scheduler and alters overlap ordering, staging, and CPU-readable gap handling. It needs a focused Linux correctness suite and repeatable GPU benchmark before porting into the local fed-heap path. |
+| `bf9ae05f` | Descriptor-table write bounds and Release/Acquire publication. | Deferred pending a line-by-line mapping to local `tablefill`; the upstream change adds persistent-table write generations and concurrency semantics, so a mechanical transplant is unsafe. |
+| `fcf0591e` | Synchronize streaming window snapshots against torn reads. | Deferred pending proof that the local `streamed` window ownership and locking contract match; this touches concurrent memory shared with title code. |
+| `a57e5019` | Retain APU heap blocks and bound audio step/notification writes. | Deferred for a local audio-graph/APU mapping and targeted lifetime tests. The audio implementation differs from upstream and the commit changes ownership. |
+| `d4592b39`, `e40a9ebf`, `45a1509f` | XAsync, descriptor backing-resource, and DirectStorage file lifetime fixes. | Candidate fixes are high value, but each changes object ownership and completion ordering. Existing local XAsync/DirectStorage lifetime fixes and tests cover related cases; these commits require focused comparison against those implementations before adding another ownership layer. |
+| `06f513b8`, `86ae4598`, `7d8c67e1` | RT queue ordering, update compatibility, and barriers. | Deferred for explicit local queue/resource transition analysis plus AMD runtime validation; incorrect fences can corrupt GPU results. |
+| `8f49177b` | Sample commit headroom on guarded pipeline completions. | Already represented by the local commit-headroom cleanup and pipeline brake described above; no duplicate port. |
+| AMD `6b5c936a` merge | FSR frame-generation flicker, tile mapping race, ultrawide, XeSS frame generation, save behavior, input, and Linux fixes. | No wholesale merge. FSR scheduling and frame generation are locally adapted; XeSS and other Windows launcher/runtime pieces are not part of this Linux runtime. Save/input fixes remain candidates for per-subsystem diff review. |
+| ReVictory `d05a2a25` | RDNA performance and pipeline work. | README benchmark claim is not itself a patch. Its source history must be mapped commit-by-commit against the already-integrated ReVictory code; no new ReVictory runtime change was inferred from the README. |
+
+The project `main` branch is the production base and is now an ancestor of this `dev` work. `dev` remains four commits ahead of the fetched `larp-linux/dev` tracking ref due to the production fast-forward; source edits and the pre-existing local `run.sh` change remain uncommitted. No remote was pushed.
+
+### Validation for this refresh
+
+- `PKG=larp-gpu JOBS=4 ./build.sh test --lib` in the documented Nix shell: 60 passed, 0 failed, 6 ignored. The tests enumerated Radeon RX 7800 XT and Radeon integrated graphics on RADV 26.3.1.
+- `PKG=larp-shader JOBS=4 ./build.sh test --lib`: 3 passed, 0 failed.
+- `PKG=larp-hle JOBS=4 ./build.sh test --lib`: 85 passed, 0 failed, 3 ignored.
+- `JOBS=4 ./build.sh`: passed. Existing warnings remain for loader dead code, an FSR version descriptor assignment, PlayStation input imports/functions, and a couple of app fields/functions.
+- `git diff --check`: passed.
+- Three game benchmark runs were completed after the source refresh; they establish a 1440p runtime snapshot, not a before/after improvement from the source fixes. No save/load or visual comparison was performed.
+- Benchmark setup: RT on, Downtown route, 2560x1440 output, LARP FSR quality at 0.667 (1712x960 render), application frame generation off, and the CLI set `LSFGVK_PROFILE=` and `LSFG_PROCESS=`. Benchmark mode clears both selectors and sets the LSFG disable flags. Hardware/software: Ryzen 5 7600, RX 7800 XT, RADV 26.3.1, system Wine 11.23, NixOS 26.05, kernel 7.3.5-cachyos. The first 30 s of the route were excluded; each report contains 150 measured seconds.
+
+| Run | Average FPS | 1% low | Frames | Route status |
+|---|---:|---:|---:|---|
+| `20261210-143645-rt` | 30.7 | 21.7 | 4607 | ran |
+| `20261210-144219-rt` | 31.7 | 22.4 | 4750 | ran |
+| `20261210-144629-rt` | 31.2 | 22.7 | 4675 | ran |
+
+Median: **31.2 average FPS**, **22.4 FPS 1% low**. These differ from the historical 4K `drive` route in output resolution and route, so the two sets are not directly comparable and the new figures do not demonstrate a gain from this refresh. The `drive` attempt `20261210-143231-rt` was interrupted before a route/capture; the 4K Downtown attempt `20261210-143330-rt` was also stopped before capture when the requested 1440p output was clarified. They have no valid stats and are excluded. The first completed capture logged a PulseAudio `mainloop_io_free` assertion after the benchmark reported `done, closing`; the other two completed without that message. The samples are retained with this shutdown issue noted, not treated as an FPS improvement.

@@ -130,7 +130,7 @@ for kv in "$@"; do case "$kv" in *=*) export "$kv";; esac; done
 # overrides; sourcing either resets them to Linux paths. The original data
 # tree remains local/data, with no second save directory.
 export LARP_GAME_DIR="${LARP_GAME_DIR:-$GAME}"
-for name in LARP_GAME_DIR LARP_CACHE_DIR LARP_DATA_DIR LARP_SHADER_REPLACE LARP_FSR_PATH LARP_DXIL; do
+for name in LARP_GAME_DIR LARP_CACHE_DIR LARP_DATA_DIR LARP_SHADER_REPLACE LARP_FSR_PATH LARP_DLSS_PATH LARP_STREAMLINE_DIR LARP_DXIL; do
   value=${!name:-}
   if [[ "$value" = /* ]]; then export "$name=$(win "$value")"; fi
 done
@@ -150,19 +150,24 @@ fi
 bench=
 if [ "$mode" = play ] && [[ ${VICTORY_BENCH:-} =~ ^(rt|nort)$ ]]; then
   bench=$VICTORY_BENCH
+  bench_output=${VICTORY_BENCH_OUTPUT:-3840x2160}
+  case "$bench_output" in
+    1280x720|1664x936|1920x1080|2560x1440|3840x2160) ;;
+    *) echo "VICTORY_BENCH_OUTPUT must be 1280x720, 1664x936, 1920x1080, 2560x1440, or 3840x2160 (got '$bench_output')"; exit 1;;
+  esac
   unset VICTORY_FIDELITYFX_FRAMEGEN VICTORY_FSR_HOST VICTORY_UI_PLANE VICTORY_RENDER_SCALE VICTORY_PILLARBOX \
     VICTORY_LOD_SCALE VICTORY_SMALL_CULL VICTORY_VEHICLE_LOD_BIAS VICTORY_QUAD_GUARD VICTORY_BVH_HARDWARE \
     VICTORY_PLACED_COPIED VICTORY_KEEP_GPU_WRITTEN VICTORY_WARM LSFGVK_PROFILE LSFG_PROCESS
-  export CONSOLE=series-x VICTORY_FSR_4K=quality VICTORY_OUTPUT=3840x2160 VICTORY_SKIP_BINK=1 VICTORY_PANEL=full
+  export CONSOLE=series-x VICTORY_FSR_4K=quality VICTORY_OUTPUT="$bench_output" VICTORY_SKIP_BINK=1 VICTORY_PANEL=full
   # A play cap (run.conf or the title's settings) must not limit a benchmark.
   export VICTORY_FRAME_INTERVAL_MS=0
   export VICTORY_BVH_BUILDER=$([ "$bench" = rt ] && echo 1 || echo 0)
-  export LARP_RESOLUTION=3840x2160 LARP_FRAME_GENERATION=off
+  export LARP_RESOLUTION="$bench_output" LARP_FRAME_GENERATION=off
   export VICTORY_BENCH_MINUTES=${VICTORY_BENCH_MINUTES:-5}
   benchdir=$root/local/benchmark/$(date +%Y%m%d-%H%M%S)-$bench
   mkdir -p "$benchdir"
   export VICTORY_BENCH_DIR=$(win "$benchdir")
-  echo "Benchmark (ray tracing $([ "$bench" = rt ] && echo on || echo off)${VICTORY_BENCH_ROUTE:+, route $VICTORY_BENCH_ROUTE}): the game closes itself after $VICTORY_BENCH_MINUTES min of frames. Results: $benchdir"
+  echo "Benchmark (ray tracing $([ "$bench" = rt ] && echo on || echo off), output $bench_output${VICTORY_BENCH_ROUTE:+, route $VICTORY_BENCH_ROUTE}): the game closes itself after $VICTORY_BENCH_MINUTES min of frames. Results: $benchdir"
 fi
 if [ "${MUTE:-0}" = 1 ]; then source "$root/tools/mute.sh"; mute; fi
 # lsfg-vk (Lossless Scaling frame generation, a Vulkan layer) only when asked for, by naming the profile

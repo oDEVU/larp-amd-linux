@@ -169,6 +169,12 @@ These changes target CPU overhead, allocation pressure, lock contention,
 resource tracking, and GPU submission overhead. Their impact depends on the
 game scene, CPU, GPU, driver, Wine/Proton version, and configuration.
 
+The 2026-12-10 upstream refresh also hardens texture subresource bounds and
+invalid shader register handling, and preserves a bounded 4 KiB overrun for
+the title's typed ray-tile views. These are correctness and stability changes;
+no gain is attributed to them. See [UPSTREAM_SYNC.md](UPSTREAM_SYNC.md) for the
+source commits, deferred candidates, tests, and runtime limitations.
+
 The latest CPU hot-path work also reduces repeated shadow-range lookups,
 sampler-heap resolution, descriptor copying, and submission-planning overhead.
 Build and focused GPU/loader tests passed for these changes. Valid Downtown
@@ -199,6 +205,14 @@ claim: the experimental AI-driven route can take different paths. Only runs
 with `route_status=ran` are included. These numbers predate some of the later
 performance changes listed above and should not be read as a benchmark of every
 change in the current repository.
+
+A separate three-run Downtown snapshot was recorded on 2026-12-10 at the
+requested 2560×1440 output, with RT on and app frame generation off. The median
+was 31.2 average FPS and 22.4 FPS 1% low (150 measured seconds per run after
+30 seconds of route warm-up). Those runs used a different output size and route
+from the 4K `drive` figures above, so they are not a before/after comparison.
+See [docs/perf-log.md](docs/perf-log.md) for all three results and the
+post-capture PulseAudio assertion reported by one run.
 
 ## Frame generation and current validation
 
